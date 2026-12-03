@@ -201,6 +201,9 @@
   .sheet .pay-row, .sheet:not([data-type="expense"]) .cat-row { margin-top: auto; }
   .sheet .memo { margin-bottom: 12px; }
   .sheet.show { transform: translateY(0); }
+  .sheet-top { position: relative; height: 34px; display: flex; align-items: center; justify-content: center; margin-bottom: 6px; flex: none; }
+  .sheet-top .grabber { margin: 0; }
+  .sheet-x { position: absolute; right: -4px; top: 0; width: 34px; height: 34px; border: 0; background: none; font-size: 20px; color: #8B95A1; cursor: pointer; font-family: inherit; }
   .grabber { width: 40px; height: 4px; border-radius: 2px; background: var(--line); margin: 0 auto 12px; }
 
   .tabs { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--bg); border-radius: 12px; padding: 4px; }
@@ -498,7 +501,7 @@
 
   <div class="dim" id="dim"></div>
   <div class="sheet" id="sheet" data-type="expense">
-    <div class="grabber"></div>
+    <div class="sheet-top"><div class="grabber"></div><button class="sheet-x" id="sheetX" aria-label="닫기">✕</button></div>
     <div class="tabs">
       <button class="tab active" data-type="expense">지출</button>
       <button class="tab" data-type="income">수입</button>
@@ -1756,11 +1759,22 @@
 
   // 시트를 아래로 끌어내리면 닫기
   let sheetStartY = null;
-  sheet.addEventListener("touchstart", e => { if (e.target.closest(".grabber, .tabs") || e.target === sheet) sheetStartY = e.touches[0].clientY; }, { passive: true });
+  // 위쪽(손잡이·탭·날짜·금액) 어디서든 아래로 끌면 닫힘 · 가로 스크롤 줄과 입력칸은 제외
+  let sheetStartX = 0;
+  sheet.addEventListener("touchstart", e => {
+    const t = e.target;
+    const ok = t.closest(".sheet-top, .tabs, .pill-row, #amount, #instHint") && !t.closest("input, .sheet-x");
+    sheetStartY = ok ? e.touches[0].clientY : null;
+    sheetStartX = e.touches[0].clientX;
+  }, { passive: true });
   sheet.addEventListener("touchend", e => {
-    if (sheetStartY !== null && e.changedTouches[0].clientY - sheetStartY > 60) closeSheet();
+    if (sheetStartY !== null) {
+      const dy = e.changedTouches[0].clientY - sheetStartY, dx = Math.abs(e.changedTouches[0].clientX - sheetStartX);
+      if (dy > 60 && dy > dx) closeSheet();
+    }
     sheetStartY = null;
   });
+  document.getElementById("sheetX").onclick = () => { editingIdx = null; closeSheet(); };
 
   // ===== 백업 · 복원 · 예전 기록 불러오기 =====
   const OLD_KEY = "moneybook:v2";
