@@ -307,7 +307,7 @@
   .swatch.on { box-shadow: inset 0 0 0 2px #3d3d3d; }
   .cat-grid .cdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.1); }
   .bank-row .left { display: flex; align-items: center; gap: 10px; }
-  .bank-row .cdot { width: 10px; height: 10px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.08); }
+  .bank-row .cdot, .svc-name .cdot { width: 10px; height: 10px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.08); }
   .dlg-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; background: var(--bg); border-radius: 12px; padding: 4px; }
   .dlg-choice button { border: none; background: transparent; border-radius: 9px; padding: 9px 0; font-size: 14px; font-weight: 600; color: var(--sub); font-family: inherit; cursor: pointer; }
   .dlg-choice button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
@@ -350,6 +350,20 @@
   .ml-body .record.zero .money { color: var(--sub); }
   .ml-dim[data-type="income"] { --c: var(--income); } .ml-dim[data-type="expense"] { --c: var(--expense); }
   .ml-dim[data-type="saving"] { --c: var(--saving); } .ml-dim[data-type="cash"] { --c: var(--text); }
+  /* 저축 팝업: 통장별 세로 계산식 */
+  .svc { background: var(--card); border-radius: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); padding: 14px 16px 12px; margin-top: 12px; }
+  .svc-name { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; margin-bottom: 8px; }
+  .svc-line { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; cursor: pointer; }
+  .svc-line .amt { flex: none; min-width: 112px; text-align: right; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .svc-line .desc { flex: 1; min-width: 0; font-size: 13px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .svc-line.plus .amt { color: var(--saving); } .svc-line.minus .amt { color: var(--expense); }
+  .svc-rule { border-top: 1.5px solid var(--text); opacity: 0.25; margin: 8px 0 6px; }
+  .svc-sum { display: flex; justify-content: space-between; font-size: 14px; padding: 3px 0; }
+  .svc-sum.net { font-weight: 700; } .svc-sum.net b { color: var(--saving); } .svc-sum.net.neg b { color: var(--expense); }
+  .svc-sum.bal { color: var(--sub); font-size: 13px; }
+  .svc-total { display: flex; justify-content: space-between; align-items: baseline; padding: 16px 6px 4px; font-size: 15px; font-weight: 700; }
+  .svc-total b { font-size: 18px; color: var(--saving); } .svc-total.neg b { color: var(--expense); }
+  .svc-total-sub { padding: 0 6px; font-size: 12px; color: var(--sub); }
 </style>
 </head>
 <body>
@@ -363,7 +377,7 @@
   <div class="summary">
     <div class="card income" data-kind="income"><div class="label">수입</div><div class="value" id="sumIncome">0원</div></div>
     <div class="card expense" data-kind="expense"><div class="label">지출</div><div class="value" id="sumExpense">0원</div><div class="sub" id="subExpense"></div></div>
-    <div class="card saving" data-kind="saving"><div class="label">저축</div><div class="value" id="sumSaving">0원</div></div>
+    <div class="card saving" data-kind="saving"><div class="label">저축</div><div class="value" id="sumSaving">0원</div><div class="sub" id="subSaving"></div></div>
     <div class="card cash" data-kind="cash"><div class="label">현금 잔액</div><div class="value" id="sumCash">0원</div></div>
   </div>
 
@@ -631,6 +645,9 @@
   const svCash = t => t.type !== "saving" ? 0 : !t.out ? t.amount : (t.to ? 0 : -t.amount);
   // 저축 카드·달력에 보이는 금액: 넣은 돈만 (꺼내기·옮기기는 표시 안 함)
   const svIn = t => t.type === "saving" && !t.out ? t.amount : 0;
+  const signed = (v, plus) => (v < 0 ? "−" : plus && v > 0 ? "+" : "") + Math.abs(v).toLocaleString() + "원";
+  // 한 달 순저축 = 넣은 돈 − 현금으로 꺼낸 돈 − 저축에서 바로 쓴 돈 (저축끼리 옮긴 건 0)
+  const savingMonthNet = list => list.reduce((a, t) => a + svCash(t) - (t.type === "expense" && t.from ? t.amount : 0), 0);
 
   // 현금 잔액에서 빠지는 지출: 카드로 쓴 건 제외
   const cashOut = t => t.type === "expense" && !t.from && payOf(t) === "현금" ? t.amount : 0;
@@ -654,6 +671,9 @@
     // 저축 카드: 이번 달에 넣은 돈만 (꺼낸 돈은 전체 잔액에서 빠지므로 이번 달 저축에는 영향 없음)
     const savingIn = list.reduce((a, t) => a + svIn(t), 0);
     document.getElementById("sumSaving").textContent = won(savingIn);
+    // 보조 줄: 꺼내거나 저축에서 쓴 돈이 있으면 실제로 모은 돈(순저축) 표시
+    const savingOut = savingIn - savingMonthNet(list);
+    document.getElementById("subSaving").textContent = savingOut ? `순저축 ${signed(savingIn - savingOut)}` : "";
     const cashExp = list.reduce((a, t) => a + cashOut(t), 0);
     document.getElementById("sumCash").textContent = won(income - cashExp - savingNet);
     document.getElementById("monthTitle").innerHTML = `<span class="year">${viewYear}년</span>${viewMonth + 1}월`;
@@ -1550,9 +1570,51 @@
                : t.type === "expense" ? (cashOut(t) ? -t.amount : null)
                : t.type === "saving" ? (svCash(t) ? -svCash(t) : null) : null
   };
-  const signed = (v, plus) => (v < 0 ? "−" : plus && v > 0 ? "+" : "") + Math.abs(v).toLocaleString() + "원";
+
+  // 저축 카드 팝업: 통장별로 넣은 돈 / 꺼낸 돈을 세로 계산식으로
+  function renderSavingCalc() {
+    const list = monthTx(viewYear, viewMonth).slice().sort((a, b) => a.date.localeCompare(b.date));
+    const md = d => { const [, m, dd] = d.split("-").map(Number); return `${m}/${dd}`; };
+    const lines = {};   // 통장명 → [{ v, desc, t }]
+    const push = (n, v, desc, t) => { if (n) (lines[n] = lines[n] || []).push({ v, desc, t }); };
+    list.forEach(t => {
+      if (t.type === "expense" && t.from) return push(t.from, -t.amount, `${escHtml(t.category || "지출")}에 씀 (${md(t.date)})`, t);
+      if (t.type !== "saving") return;
+      if (!t.out) return push(t.category, t.amount, `저금 (${md(t.date)})`, t);
+      if (t.to) {
+        push(t.category, -t.amount, `${escHtml(t.to)}(으)로 옮김 (${md(t.date)})`, t);
+        push(t.to, t.amount, `${escHtml(t.category)}에서 옮겨옴 (${md(t.date)})`, t);
+      } else push(t.category, -t.amount, `꺼냄 (${md(t.date)})`, t);
+    });
+    // 이 달 말일까지의 통장 잔액
+    const endKey = keyOf(viewYear, viewMonth, new Date(viewYear, viewMonth + 1, 0).getDate());
+    const bal = savingBalances(transactions.filter(t => t.date <= endKey));
+    const order = [...CATEGORIES.saving, ...Object.keys(lines).filter(n => !CATEGORIES.saving.includes(n))];
+    let html = "", total = 0, totalIn = 0, totalOut = 0;
+    order.filter(n => lines[n]).forEach(n => {
+      const net = lines[n].reduce((a, l) => a + l.v, 0);
+      html += `<div class="svc"><div class="svc-name"><span class="cdot" style="background:${catColor("saving", n)}"></span>${escHtml(n)}</div>`;
+      lines[n].forEach(l => {
+        html += `<div class="svc-line ${l.v < 0 ? "minus" : "plus"}" data-idx="${transactions.indexOf(l.t)}"><span class="amt">${signed(l.v, true)}</span><span class="desc">${l.desc}${l.t.memo ? " · " + escHtml(l.t.memo) : ""}</span></div>`;
+      });
+      html += `<div class="svc-rule"></div>
+        <div class="svc-sum net${net < 0 ? " neg" : ""}"><span>이번 달 순저축</span><b>${signed(net, true)}</b></div>
+        <div class="svc-sum bal"><span>통장 잔액</span><span>${won(bal[n] || 0)}</span></div></div>`;
+    });
+    list.forEach(t => { totalIn += svIn(t); });
+    total = savingMonthNet(list); totalOut = totalIn - total;
+    if (html) html += `<div class="svc-total${total < 0 ? " neg" : ""}"><span>이번 달 총 순저축</span><b>${signed(total, true)}</b></div>
+      <div class="svc-total-sub">넣은 돈 ${totalIn.toLocaleString()} − 꺼낸 돈 ${totalOut.toLocaleString()}</div>`;
+    mlDim.dataset.type = "saving";
+    document.getElementById("mlTitle").textContent = `${viewMonth + 1}월 저축`;
+    document.getElementById("mlTotal").textContent = signed(total, true);
+    document.getElementById("mlBody").innerHTML = html || `<div class="record-list"><div class="empty-records">기록이 없어요</div></div>`;
+    document.getElementById("mlBody").scrollTop = 0;
+    mlDim.classList.add("show");
+  }
 
   function openMonthList(kind) {
+    if (kind === "saving") return renderSavingCalc();
     const rows = monthTx(viewYear, viewMonth)
       .map(t => ({ t, v: mlEffect[kind](t) }))
       .filter(r => r.v !== null)
