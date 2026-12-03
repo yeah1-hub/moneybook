@@ -1329,14 +1329,16 @@
   }
 
   // 카드 결제일 설정 (없으면 결제한 날짜와 같은 날로 청구)
-  let settings = { billDay: null };
+  let settings = { billDay: null, cutoff: null };
   try { settings = Object.assign(settings, JSON.parse(localStorage.getItem("mb_settings") || "{}")); } catch (e) {}
   const saveSettings = () => { try { localStorage.setItem("mb_settings", JSON.stringify(settings)); } catch (e) {} };
 
   // i번째 청구일: 결제한 달 + i개월의 결제일 (그 달에 없는 날이면 말일)
+  // 이용기간 마감일(cutoff)이 있으면 그 날 이후 결제는 한 달 더 뒤로 (예: KB 결제일 6일 · 마감 22일 → 23일 이후 결제는 다다음 달 6일부터)
   function billDate(buyDate, i) {
     if (!settings.billDay) return addMonths(buyDate, i);
-    const [y, m] = buyDate.split("-").map(Number);
+    const [y, m, d] = buyDate.split("-").map(Number);
+    if (settings.cutoff && d > settings.cutoff) i += 1;
     const last = new Date(y, m - 1 + i + 1, 0).getDate();
     const nd = new Date(y, m - 1 + i, Math.min(settings.billDay, last));
     return keyOf(nd.getFullYear(), nd.getMonth(), nd.getDate());
@@ -1349,23 +1351,42 @@
     try { localStorage.setItem("mb_transactions", JSON.stringify(transactions)); } catch (e) {}
   }
 
-  function renderBillDayBtn() {
-    document.getElementById("billDayBtn").innerHTML = settings.billDay
-      ? `<span>카드 결제일 · 매달 ${settings.billDay}일</span><span>변경</span>`
-      : `<span>카드 결제일 · 설정 안 함</span><span>설정</span>`;
-  }
-  document.getElementById("billDayBtn").onclick = async () => {
-    instDim.classList.remove("show");
+  // 결제일 + 이용기간 마감일 입력 (저장하면 기존 할부도 다시 맞춤)
+  async function askBillSettings() {
+    const dayRule = v => v.trim() === "" || (/^\d+$/.test(v.trim()) && +v >= 1 && +v <= 31) ? "" : "1~31 사이 숫자로 입력해 주세요";
     const v = await uiDialog({
       title: "카드 결제일",
       message: "매달 카드값이 나가는 날을 입력하세요. 비워두면 결제한 날짜 기준으로 계산해요.",
       input: { value: settings.billDay ? String(settings.billDay) : "", numeric: true, placeholder: "예: 14", maxLength: 2 },
-      validate: v => v.trim() === "" || (/^\d+$/.test(v.trim()) && +v >= 1 && +v <= 31) ? "" : "1~31 사이 숫자로 입력해 주세요"
+      validate: dayRule
     });
-    if (v === null) { document.getElementById("instPill").click(); return; }
-    settings.billDay = v.trim() === "" ? null : Number(v);
-    saveSettings();
-    reapplyBillDay();
+    if (v === null) return false;
+    const billDay = v.trim() === "" ? null : Number(v);
+    let cutoff = null;
+    if (billDay) {
+      const c = await uiDialog({
+        title: "이용기간 마감일",
+        message: "카드 앱의 일시불/할부 이용기간 '~ 전월 ○○일'의 날짜를 입력하세요. 이 날 이후 결제는 한 달 뒤에 청구돼요.",
+        input: { value: settings.cutoff ? String(settings.cutoff) : "", numeric: true, placeholder: "예: 22", maxLength: 2 },
+        validate: dayRule
+      });
+      if (c === null) return false;
+      cutoff = c.trim() === "" ? null : Number(c);
+    }
+    settings.billDay = billDay; settings.cutoff = cutoff;
+    saveSettings(); reapplyBillDay();
+    return true;
+  }
+
+  function renderBillDayBtn() {
+    document.getElementById("billDayBtn").innerHTML = settings.billDay
+      ? `<span>카드 결제일 · 매달 ${settings.billDay}일${settings.cutoff ? ` (마감 ${settings.cutoff}일)` : ""}</span><span>변경</span>`
+      : `<span>카드 결제일 · 설정 안 함</span><span>설정</span>`;
+  }
+  document.getElementById("billDayBtn").onclick = async () => {
+    instDim.classList.remove("show");
+    const ok = await askBillSettings();
+    if (!ok) { document.getElementById("instPill").click(); return; }
     render(); renderAmount();
     document.getElementById("instPill").click();
   };
@@ -1762,21 +1783,13 @@
   function renderCardList() {
     document.getElementById("cardList").innerHTML = `
       <div class="data-row" data-act="billday">
-        <div><div class="name">카드 결제일</div><div class="sub">${settings.billDay ? `매달 ${settings.billDay}일 · 할부 청구일 계산에 사용` : "설정 안 함 · 결제한 날짜 기준으로 계산"}</div></div>
+        <div><div class="name">카드 결제일</div><div class="sub">${settings.billDay ? `매달 ${settings.billDay}일${settings.cutoff ? ` · 이용기간 전월 ${settings.cutoff}일 마감` : ""} · 할부 청구일 계산에 사용` : "설정 안 함 · 결제한 날짜 기준으로 계산"}</div></div>
         <span class="arrow">›</span>
       </div>`;
   }
   document.getElementById("cardList").onclick = async e => {
     if (!e.target.closest('[data-act="billday"]')) return;
-    const v = await uiDialog({
-      title: "카드 결제일",
-      message: "매달 카드값이 나가는 날을 입력하세요. 비워두면 결제한 날짜 기준으로 계산해요.",
-      input: { value: settings.billDay ? String(settings.billDay) : "", numeric: true, placeholder: "예: 14", maxLength: 2 },
-      validate: v => v.trim() === "" || (/^\d+$/.test(v.trim()) && +v >= 1 && +v <= 31) ? "" : "1~31 사이 숫자로 입력해 주세요"
-    });
-    if (v === null) return;
-    settings.billDay = v.trim() === "" ? null : Number(v);
-    saveSettings(); reapplyBillDay(); render();
+    if (await askBillSettings()) render();
   };
 
   function renderDataList() {
